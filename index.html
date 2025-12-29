@@ -1250,6 +1250,36 @@
             margin-top: 15px;
         }
 
+        .import-result {
+            background: #f5f5f5;
+            padding: 20px;
+            border-radius: 10px;
+            margin-top: 15px;
+            border-right: 4px solid var(--primary);
+        }
+
+        .import-result h4 {
+            margin-bottom: 10px;
+            color: #333;
+        }
+
+        .import-result-item {
+            padding: 8px 0;
+            font-size: 14px;
+        }
+
+        .import-result-item.success {
+            color: var(--secondary);
+        }
+
+        .import-result-item.error {
+            color: var(--danger);
+        }
+
+        .import-result-item.warning {
+            color: var(--warning);
+        }
+
         @media print {
             * {
                 background: white !important;
@@ -2211,9 +2241,10 @@
                         </div>
                     </div>
                 </div>
+                <div id="importResult" style="display: none;"></div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-success" onclick="confirmImport()">
+                <button class="btn btn-success" id="confirmImportBtn" onclick="confirmImport()" style="display: none;">
                     <i class="fas fa-check"></i>
                     استيراد البيانات
                 </button>
@@ -2512,6 +2543,156 @@
         let importData = null;
         let importType = null;
 
+        // ============== SMART IMPORT SYSTEM ==============
+        /**
+         * نظام استيراد ذكي يتعامل مع:
+         * - اختلافات أسماء الأعمدة
+         * - البيانات الفارغة والخاطئة
+         * - تحويل البيانات تلقائياً
+         */
+
+        // قائمة مرادفات الأعمدة للتعرف الذكي
+        const columnMappings = {
+            students: {
+                asisNo: ['رقم الأسيس', 'asis no', 'رقم أسيس', 'asissno', 'student id', 'رقم الطالب'],
+                name: ['الاسم', 'name', 'اسم الطالب', 'student name', 'اسم'],
+                grade: ['الصف', 'grade', 'level', 'المستوى', 'class'],
+                status: ['الحالة', 'status', 'حالة الطالب', 'student status'],
+                parentPhone: ['الهاتف', 'phone', 'رقم الهاتف', 'parent phone', 'هاتف ولي الأمر', 'رقم الجوال']
+            },
+            supervisors: {
+                permitNo: ['رقم التصريح', 'permit no', 'رقم', 'id number', 'permit number'],
+                name: ['الاسم', 'name', 'اسم المشرفة', 'supervisor name'],
+                phone: ['الهاتف', 'phone', 'رقم الهاتف', 'mobile'],
+                permitExpiry: ['التاريخ', 'date', 'تاريخ الانتهاء', 'expiry date', 'permit expiry', 'انتهاء التصريح']
+            },
+            drivers: {
+                name: ['الاسم', 'name', 'اسم السائق', 'driver name'],
+                phone: ['الهاتف', 'phone', 'رقم الهاتف', 'mobile'],
+                permitExpiry: ['التاريخ 1', 'date 1', 'تاريخ التصريح', 'permit expiry', 'انتهاء التصريح'],
+                licenseExpiry: ['التاريخ 2', 'date 2', 'تاريخ الرخصة', 'license expiry', 'انتهاء الرخصة']
+            },
+            buses: {
+                plateNo: ['رقم اللوحة', 'plate no', 'رقم', 'license plate', 'plate number'],
+                capacity: ['السعة', 'capacity', 'عدد المقاعد', 'seats'],
+                permitExpiry: ['التاريخ', 'date', 'تاريخ الانتهاء', 'permit expiry'],
+                ownershipExpiry: ['', ''],
+                insuranceExpiry: ['', '']
+            },
+            cleaners: {
+                name: ['الاسم', 'name', 'اسم العاملة', 'cleaner name'],
+                phone: ['الهاتف', 'phone', 'رقم الهاتف', 'mobile'],
+                contractType: ['النوع', 'type', 'نوع العقد', 'contract type']
+            }
+        };
+
+        // دالة للتعرف الذكي على أسماء الأعمدة
+        function normalizeColumnName(columnName) {
+            if (!columnName) return '';
+            return columnName.trim().toLowerCase().replace(/\s+/g, ' ');
+        }
+
+        function findMappedField(excelColumnName, type, mappingField) {
+            const normalized = normalizeColumnName(excelColumnName);
+            const possibleNames = columnMappings[type][mappingField] || [];
+            
+            for (let possibleName of possibleNames) {
+                if (normalizeColumnName(possibleName) === normalized) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function detectColumnMapping(headers, type) {
+            const mapping = {};
+            const fieldsToFind = Object.keys(columnMappings[type]);
+            
+            for (let field of fieldsToFind) {
+                mapping[field] = null;
+                for (let header of headers) {
+                    if (findMappedField(header, type, field)) {
+                        mapping[field] = header;
+                        break;
+                    }
+                }
+            }
+            
+            return mapping;
+        }
+
+        // دالة تحقق من صحة البيانات
+        function validateStudentData(row) {
+            const asisNo = (row.asisNo || '').toString().trim();
+            const name = (row.name || '').toString().trim();
+            
+            if (!asisNo || !name) return null;
+            
+            return {
+                id: generateId(),
+                asisNo: asisNo,
+                name: name,
+                grade: (row.grade || '').toString().trim() || 'الأول',
+                status: (row.status || 'نشط').toString().trim(),
+                parentPhone: (row.parentPhone || '').toString().trim()
+            };
+        }
+
+        function validateSupervisorData(row) {
+            const permitNo = (row.permitNo || '').toString().trim();
+            const name = (row.name || '').toString().trim();
+            
+            if (!permitNo || !name) return null;
+            
+            return {
+                id: generateId(),
+                permitNo: permitNo,
+                name: name,
+                phone: (row.phone || '').toString().trim(),
+                permitExpiry: (row.permitExpiry || '').toString().trim()
+            };
+        }
+
+        function validateDriverData(row) {
+            const name = (row.name || '').toString().trim();
+            if (!name) return null;
+            
+            return {
+                id: generateId(),
+                name: name,
+                phone: (row.phone || '').toString().trim(),
+                permitExpiry: (row.permitExpiry || '').toString().trim(),
+                licenseExpiry: (row.licenseExpiry || '').toString().trim()
+            };
+        }
+
+        function validateBusData(row) {
+            const plateNo = (row.plateNo || '').toString().trim();
+            if (!plateNo) return null;
+            
+            return {
+                id: generateId(),
+                plateNo: plateNo,
+                capacity: (row.capacity || '').toString().trim(),
+                permitExpiry: (row.permitExpiry || '').toString().trim(),
+                ownershipExpiry: (row.ownershipExpiry || '').toString().trim(),
+                insuranceExpiry: (row.insuranceExpiry || '').toString().trim(),
+                status: 'صالحة'
+            };
+        }
+
+        function validateCleanerData(row) {
+            const name = (row.name || '').toString().trim();
+            if (!name) return null;
+            
+            return {
+                id: generateId(),
+                name: name,
+                phone: (row.phone || '').toString().trim(),
+                contractType: (row.contractType || 'داخلي').toString().trim()
+            };
+        }
+
         // ============== INITIALIZATION ==============
         document.addEventListener('DOMContentLoaded', function() {
             setCurrentDate();
@@ -2614,6 +2795,13 @@
             if (form) form.reset();
             const idField = document.getElementById(modalId.replace('Modal', 'Id'));
             if (idField) idField.value = '';
+            
+            // Clear import result
+            if (modalId === 'importModal') {
+                document.getElementById('excelInput').value = '';
+                document.getElementById('importResult').style.display = 'none';
+                document.getElementById('confirmImportBtn').style.display = 'none';
+            }
         }
 
         function showToast(message, type = 'info') {
@@ -3805,28 +3993,115 @@
             }, 500);
         }
 
-        // ============== IMPORT/EXPORT ==============
+        // ============== SMART IMPORT/EXPORT ==============
         function handleExcelFile(e) {
             const file = e.target.files[0];
             if (!file) return;
+
             const reader = new FileReader();
             reader.onload = function(event) {
                 try {
                     const workbook = XLSX.read(event.target.result, { type: 'binary' });
                     const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-                    importData = XLSX.utils.sheet_to_json(worksheet);
+                    const rawData = XLSX.utils.sheet_to_json(worksheet);
+
+                    // تحديد نوع البيانات من الصفحة الحالية
                     const activePage = document.querySelector('.page.active').id;
-                    if (activePage === 'studentsPage') importType = 'students';
-                    else if (activePage === 'supervisorsPage') importType = 'supervisors';
-                    else if (activePage === 'driversPage') importType = 'drivers';
-                    else if (activePage === 'busesPage') importType = 'buses';
-                    else if (activePage === 'cleanersPage') importType = 'cleaners';
+                    let type = null;
+                    if (activePage === 'studentsPage') type = 'students';
+                    else if (activePage === 'supervisorsPage') type = 'supervisors';
+                    else if (activePage === 'driversPage') type = 'drivers';
+                    else if (activePage === 'busesPage') type = 'buses';
+                    else if (activePage === 'cleanersPage') type = 'cleaners';
+
+                    if (!type) {
+                        showToast('يرجى اختيار القسم أولاً', 'warning');
+                        return;
+                    }
+
+                    // التعرف الذكي على الأعمدة
+                    const headers = Object.keys(rawData[0] || {});
+                    const columnMapping = detectColumnMapping(headers, type);
+
+                    // تحضير البيانات للاستيراد
+                    importData = rawData.map(row => {
+                        const mappedRow = {};
+                        for (let field in columnMapping) {
+                            const excelColumn = columnMapping[field];
+                            if (excelColumn) {
+                                mappedRow[field] = row[excelColumn];
+                            }
+                        }
+                        return mappedRow;
+                    });
+
+                    importType = type;
+
+                    // عرض معاينة النتائج
+                    showImportPreview();
+
                     showToast('تم قراءة الملف بنجاح', 'success');
                 } catch (error) {
-                    showToast('خطأ في قراءة الملف', 'error');
+                    console.error('Error:', error);
+                    showToast('خطأ في قراءة الملف: ' + error.message, 'error');
                 }
             };
             reader.readAsBinaryString(file);
+        }
+
+        function showImportPreview() {
+            const resultDiv = document.getElementById('importResult');
+            resultDiv.style.display = 'block';
+            document.getElementById('confirmImportBtn').style.display = 'inline-block';
+
+            let preview = `
+                <div class="import-result">
+                    <h4>معاينة البيانات المراد استيرادها</h4>
+                    <div class="import-result-item success">✓ تم اكتشاف <strong>${importData.length}</strong> سجل</div>
+            `;
+
+            // فحص البيانات والتحقق من الصحة
+            let validCount = 0;
+            let invalidCount = 0;
+            const invalidItems = [];
+
+            importData.forEach((row, idx) => {
+                let validItem = null;
+                switch (importType) {
+                    case 'students':
+                        validItem = validateStudentData(row);
+                        break;
+                    case 'supervisors':
+                        validItem = validateSupervisorData(row);
+                        break;
+                    case 'drivers':
+                        validItem = validateDriverData(row);
+                        break;
+                    case 'buses':
+                        validItem = validateBusData(row);
+                        break;
+                    case 'cleaners':
+                        validItem = validateCleanerData(row);
+                        break;
+                }
+
+                if (validItem) {
+                    validCount++;
+                } else {
+                    invalidCount++;
+                    invalidItems.push(idx + 1);
+                }
+            });
+
+            preview += `<div class="import-result-item success">✓ سجلات صحيحة: <strong>${validCount}</strong></div>`;
+            
+            if (invalidCount > 0) {
+                preview += `<div class="import-result-item warning">⚠ سجلات ناقصة: <strong>${invalidCount}</strong> (السجلات: ${invalidItems.join(', ')})</div>`;
+                preview += `<div style="font-size: 12px; color: #666; margin-top: 10px;">سيتم تخطي السجلات الناقصة</div>`;
+            }
+
+            preview += `</div>`;
+            resultDiv.innerHTML = preview;
         }
 
         function confirmImport() {
@@ -3836,83 +4111,78 @@
             }
 
             let imported = 0;
-            importData.forEach(row => {
+            let skipped = 0;
+            const errors = [];
+
+            importData.forEach((row, idx) => {
                 try {
-                    if (importType === 'students') {
-                        const student = {
-                            id: generateId(),
-                            asisNo: (row['رقم الأسيس'] || row['asisNo'] || '').toString().trim(),
-                            name: (row['الاسم'] || row['name'] || '').toString().trim(),
-                            grade: (row['الصف'] || row['grade'] || '').toString().trim(),
-                            status: (row['الحالة'] || row['status'] || 'نشط').toString().trim(),
-                            parentPhone: (row['الهاتف'] || row['phone'] || '').toString().trim()
-                        };
-                        if (student.asisNo && student.name) {
-                            localData.students.push(student);
-                            imported++;
-                        }
-                    } else if (importType === 'supervisors') {
-                        const supervisor = {
-                            id: generateId(),
-                            permitNo: (row['رقم التصريح'] || row['permitNo'] || '').toString().trim(),
-                            name: (row['الاسم'] || row['name'] || '').toString().trim(),
-                            phone: (row['الهاتف'] || row['phone'] || '').toString().trim(),
-                            permitExpiry: (row['التاريخ'] || row['date'] || '').toString().trim()
-                        };
-                        if (supervisor.permitNo && supervisor.name) {
-                            localData.supervisors.push(supervisor);
-                            imported++;
-                        }
-                    } else if (importType === 'drivers') {
-                        const driver = {
-                            id: generateId(),
-                            name: (row['الاسم'] || row['name'] || '').toString().trim(),
-                            phone: (row['الهاتف'] || row['phone'] || '').toString().trim(),
-                            permitExpiry: (row['التاريخ 1'] || row['date1'] || '').toString().trim(),
-                            licenseExpiry: (row['التاريخ 2'] || row['date2'] || '').toString().trim()
-                        };
-                        if (driver.name) {
-                            localData.drivers.push(driver);
-                            imported++;
-                        }
-                    } else if (importType === 'buses') {
-                        const bus = {
-                            id: generateId(),
-                            plateNo: (row['رقم اللوحة'] || row['plateNo'] || '').toString().trim(),
-                            capacity: (row['السعة'] || row['capacity'] || '').toString().trim(),
-                            permitExpiry: (row['التاريخ'] || row['date'] || '').toString().trim(),
-                            ownershipExpiry: '',
-                            insuranceExpiry: '',
-                            status: 'صالحة'
-                        };
-                        if (bus.plateNo) {
-                            localData.buses.push(bus);
-                            imported++;
-                        }
-                    } else if (importType === 'cleaners') {
-                        const cleaner = {
-                            id: generateId(),
-                            name: (row['الاسم'] || row['name'] || '').toString().trim(),
-                            phone: (row['الهاتف'] || row['phone'] || '').toString().trim(),
-                            contractType: (row['النوع'] || row['type'] || 'داخلي').toString().trim()
-                        };
-                        if (cleaner.name) {
-                            localData.cleaners.push(cleaner);
-                            imported++;
-                        }
+                    let validItem = null;
+                    switch (importType) {
+                        case 'students':
+                            validItem = validateStudentData(row);
+                            if (validItem) {
+                                localData.students.push(validItem);
+                                imported++;
+                            } else {
+                                skipped++;
+                            }
+                            break;
+                        case 'supervisors':
+                            validItem = validateSupervisorData(row);
+                            if (validItem) {
+                                localData.supervisors.push(validItem);
+                                imported++;
+                            } else {
+                                skipped++;
+                            }
+                            break;
+                        case 'drivers':
+                            validItem = validateDriverData(row);
+                            if (validItem) {
+                                localData.drivers.push(validItem);
+                                imported++;
+                            } else {
+                                skipped++;
+                            }
+                            break;
+                        case 'buses':
+                            validItem = validateBusData(row);
+                            if (validItem) {
+                                localData.buses.push(validItem);
+                                imported++;
+                            } else {
+                                skipped++;
+                            }
+                            break;
+                        case 'cleaners':
+                            validItem = validateCleanerData(row);
+                            if (validItem) {
+                                localData.cleaners.push(validItem);
+                                imported++;
+                            } else {
+                                skipped++;
+                            }
+                            break;
                     }
                 } catch (error) {
-                    console.error('Error:', error);
+                    skipped++;
+                    errors.push(`السجل ${idx + 1}: ${error.message}`);
                 }
             });
 
             saveToStorage(importType, localData[importType]);
             loadAllData();
             updateDashboard();
+
+            let message = `تم استيراد <strong>${imported}</strong> سجل بنجاح`;
+            if (skipped > 0) {
+                message += ` (تم تخطي ${skipped} سجل ناقص)`;
+            }
+
+            showToast(message, 'success');
+            addLog('add', 'reports', `استيراد ${imported} سجل من ${importType}`);
+
             closeModal('importModal');
-            document.getElementById('excelInput').value = '';
-            showToast(`تم استيراد ${imported} سجل بنجاح`, 'success');
-            addLog('add', 'reports', 'استيراد بيانات');
         }
 
         function handleGlobalSearch(e) {
